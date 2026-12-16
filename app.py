@@ -71,22 +71,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# ─── CSS ─────────────────────────────────────────────────────────────
-
-st.markdown("""
-<style>
-    .main-header { font-size: 2rem; font-weight: 700; color: #1a73e8; margin-bottom: 0; }
-    .sub-header { color: #666; font-size: 0.9rem; margin-top: 0; }
-    .method-card { background: #f8f9fa; border-radius: 8px; padding: 12px 16px; margin: 6px 0; border-left: 4px solid #1a73e8; }
-    .method-card.foundational { border-left-color: #34a853; }
-    .method-card.high { border-left-color: #1a73e8; }
-    .method-card.medium { border-left-color: #fbbc04; }
-    .method-card.low { border-left-color: #ea4335; }
-    .score-badge { display: inline-block; padding: 4px 10px; border-radius: 12px; color: white; font-weight: 600; font-size: 0.85rem; }
-    .success-box { background: #e8f5e9; border-radius: 8px; padding: 16px; }
-    .error-box { background: #ffebee; border-radius: 8px; padding: 16px; }
-</style>
-""", unsafe_allow_html=True)
+from src.workspace import show_distribution, show_results
 
 # ─── Session State Init ──────────────────────────────────────────────
 
@@ -134,20 +119,7 @@ def save_report(html, kind):
 # Sidebar
 
 with st.sidebar:
-    st.markdown("## ⚙️ 配置")
-
-    # DeepSeek API Key
-    api_key = st.text_input(
-        "DeepSeek API Key",
-        value=config.deepseek_api_key or "",
-        type="password",
-        help="从 https://platform.deepseek.com 获取",
-    )
-    if api_key:
-        config.deepseek_api_key = api_key
-
-    st.divider()
-
+    st.header("分析设置")
     # Output depth
     output_depth = st.radio(
         "📝 输出深度",
@@ -159,16 +131,14 @@ with st.sidebar:
 
     st.divider()
 
-    # LLM toggle
-    use_llm = st.checkbox(
-        "🤖 启用 DeepSeek AI 语义分析",
-        value=True,
-        help="使用AI理解题目含义并生成研究假设",
-    )
-
-    st.divider()
-    st.markdown("*Survey Auto Analyzer v1.0*")
-    st.markdown("[📖 方法手册](../surveys_project/)")
+    use_llm = st.checkbox("启用 DeepSeek 语义分析", value=False,
+                          help="向 DeepSeek 发送题目、题型和选项示例，用于推荐方法和生成假设。")
+    api_key = None
+    if use_llm:
+        api_key = st.text_input("DeepSeek API Key", type="password") or config.deepseek_api_key
+        if not api_key:
+            st.info("未提供密钥，使用本地规则推荐。")
+    st.caption("报告只在本次会话中保留，请及时下载。")
 
     # ── History ──
     history = st.session_state.setdefault("history", {})
@@ -192,29 +162,17 @@ with st.sidebar:
 
 # ─── Main Content ────────────────────────────────────────────────────
 
-st.markdown('<p class="main-header">📊 Survey Auto Analyzer</p>', unsafe_allow_html=True)
-st.markdown('<p class="sub-header">上传问卷数据 → 智能匹配分析方法 → 自动生成报告</p>', unsafe_allow_html=True)
+st.caption("SURVEY AUTO ANALYZER   /   问卷分析")
+st.title("分析工作台")
 
-# Step indicator
-step = 1
-if st.session_state.survey_def is not None:
-    step = 2
-if st.session_state.scored_methods is not None:
-    step = 3
-if st.session_state.execution_report is not None:
-    step = 4
 
-steps_text = ["📥 上传数据", "🧠 智能分析", "⚙️ 执行分析", "📄 生成报告"]
-step_indicators = "  →  ".join(
-    f"**{s}**" if i + 1 == step else s
-    for i, s in enumerate(steps_text)
-)
-st.caption(step_indicators)
-st.divider()
+def load_example():
+    path = Path(__file__).parent / "tests/sample_data/sample_survey_data.csv"
+    reset_analysis()
+    survey = parse_survey(str(path))
+    survey.filepath = path.name
+    st.session_state.survey_def = survey
 
-# ─── Step 1: Upload ──────────────────────────────────────────────────
-
-st.markdown("### 📥 第一步：上传问卷数据")
 
 def clear_upload():
     reset_analysis()
@@ -228,8 +186,15 @@ uploaded_file = st.file_uploader(
     on_change=reset_analysis,
 )
 
+if not uploaded_file and st.session_state.survey_def is None:
+    with st.container(border=True):
+        st.subheader("从一份问卷开始")
+        st.write("上传 CSV 或 Excel，先检查每道题的分布和缺失情况，再选择分析方法。")
+        st.button("体验示例问卷", on_click=load_example, type="primary")
+        st.caption("示例数据仅用于体验，可随时移除。")
+
 if uploaded_file or st.session_state.survey_def is not None:
-    st.button('移除当前问卷', on_click=clear_upload)
+    st.sidebar.button('移除当前问卷', on_click=clear_upload)
     try:
         survey_def = st.session_state.survey_def
         if survey_def is None:
@@ -240,39 +205,42 @@ if uploaded_file or st.session_state.survey_def is not None:
                 survey_def.filepath = uploaded_file.name
                 st.session_state.survey_def = survey_def
 
-        # ─── Show parsing results ──────────────────────────────────
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            st.metric("📋 样本量", survey_def.sample_size)
-        with col2:
-            st.metric("❓ 题目数", survey_def.n_questions)
-        with col3:
-            st.metric("📂 来源平台", survey_def.platform.upper())
-
-        st.markdown("#### 题目类型识别结果")
-        summary_df = get_analysis_summary(survey_def)
-        # Filter out metadata
-        display_df = summary_df[summary_df["变量类型"] != "metadata"]
-        st.dataframe(
-            display_df[["题目", "题型", "唯一值数", "缺失率", "示例值"]],
-            width='stretch',
-            height=min(400, 35 * len(display_df) + 38),
-        )
-
+        st.subheader(survey_def.filepath)
+        cols = st.columns(4)
+        cols[0].metric("答卷数", survey_def.sample_size, border=True)
+        cols[1].metric("题目数", survey_def.n_questions, border=True)
+        missing = sum(q.n_missing for q in survey_def.questions)
+        cells = survey_def.sample_size * survey_def.n_questions
+        cols[2].metric("题目缺失率", f"{missing/cells:.1%}" if cells else "—", border=True)
+        cols[3].metric("数据来源", survey_def.platform.upper(), border=True)
+        overview, questions, responses = st.tabs(["分布概览", "题目与题型", "答卷明细"])
+        with overview:
+            show_distribution(survey_def)
         revision = st.session_state.revision
-        corrections = st.session_state.corrections.copy()
-        with st.expander("修正题型"), st.form(f"types_{revision}"):
-            options = ["single_choice", "multi_choice", "likert_scale", "continuous",
-                       "text", "nps", "demographic", "unknown"]
-            for q in survey_def.questions:
-                choice = st.selectbox(q.col_name, options, index=options.index(q.var_type),
-                                      format_func=_type_label, key=f"{revision}_{q.col_name}")
-                if choice != q.var_type:
-                    corrections[q.col_name] = choice
-            if st.form_submit_button("保存题型"):
-                apply_changes(survey_def.df, corrections)
+        with questions:
+            st.markdown("#### 题目类型识别结果")
+            summary_df = get_analysis_summary(survey_def)
+            # Filter out metadata
+            display_df = summary_df[summary_df["变量类型"] != "metadata"]
+            st.dataframe(
+                display_df[["题目", "题型", "唯一值数", "缺失率", "示例值"]],
+                width='stretch',
+                height=min(400, 35 * len(display_df) + 38),
+            )
 
-        with st.expander("查看和编辑答卷"):
+            corrections = st.session_state.corrections.copy()
+            with st.expander("修正题型"), st.form(f"types_{revision}"):
+                options = ["single_choice", "multi_choice", "likert_scale", "continuous",
+                           "text", "nps", "demographic", "unknown"]
+                for q in survey_def.questions:
+                    choice = st.selectbox(q.col_name, options, index=options.index(q.var_type),
+                                          format_func=_type_label, key=f"{revision}_{q.col_name}")
+                    if choice != q.var_type:
+                        corrections[q.col_name] = choice
+                if st.form_submit_button("保存题型"):
+                    apply_changes(survey_def.df, corrections)
+
+        with responses:
             st.caption("双击修改，底部新增，选中行后可删除。保存后需重新分析，原文件不变。")
             with st.form(f"rows_{revision}"):
                 frame = st.data_editor(survey_def.df, num_rows="dynamic", hide_index=True,
@@ -292,7 +260,7 @@ if uploaded_file or st.session_state.survey_def is not None:
 
 if st.session_state.survey_def is not None:
     st.divider()
-    st.markdown("### 🧠 第二步：智能分析")
+    st.markdown("### 🧠 方法推荐")
 
     # ── Button: trigger analysis computation (only runs once per click) ──
     if st.button("🚀 开始智能分析", type="primary", width="stretch"):
@@ -302,10 +270,10 @@ if st.session_state.survey_def is not None:
 
         with st.spinner("🔧 规则引擎匹配分析方法..."):
             # LLM analysis (if enabled)
-            if use_llm and config.deepseek_api_key:
+            if use_llm and api_key:
                 with st.spinner("🤖 DeepSeek AI 正在理解题目语义..."):
                     try:
-                        from src.llm.deepseek_client import get_client
+                        from src.llm.deepseek_client import DeepSeekClient
 
                         questions_for_llm = []
                         for q in survey_def.questions:
@@ -316,7 +284,7 @@ if st.session_state.survey_def is not None:
                                 "options": q.options[:10],
                             })
 
-                        client = get_client()
+                        client = DeepSeekClient(api_key=api_key)
                         llm_result = client.analyze_survey_semantics(questions_for_llm)
                         st.session_state.llm_result = llm_result
 
@@ -358,9 +326,7 @@ if st.session_state.survey_def is not None:
                 prereq_names.append(info.name if info else p)
 
             method_rows.append({
-                "优先级": f"⭐{rec.total_score:.0f}" if rec.total_score >= 80 else (
-                    f"📊{rec.total_score:.0f}" if rec.total_score >= 50 else f"🔍{rec.total_score:.0f}"
-                ),
+                "优先级": round(rec.total_score),
                 "方法": rec.name,
                 "类别": rec.category,
                 "说明": rec.description,
@@ -369,14 +335,14 @@ if st.session_state.survey_def is not None:
                 "依赖": ", ".join(prereq_names) if prereq_names else "—",
             })
 
-        method_df = pd.DataFrame(method_rows)
+        method_df = pd.DataFrame(method_rows).sort_values("优先级", ascending=False) if method_rows else pd.DataFrame()
         st.dataframe(
             method_df,
             width='stretch',
             height=min(400, 35 * len(method_df) + 38),
             hide_index=True,
             column_config={
-                "优先级": st.column_config.TextColumn("优先级", width="small"),
+                "优先级": st.column_config.ProgressColumn("优先级", min_value=0, max_value=100, format="%d"),
                 "方法": st.column_config.TextColumn("方法", width="medium"),
                 "类别": st.column_config.TextColumn("类别", width="small"),
                 "说明": st.column_config.TextColumn("说明", width="large"),
@@ -448,7 +414,7 @@ if st.session_state.survey_def is not None:
         # ── Step 3: Execute (full mode) ──
         if is_full_mode and selected:
             st.divider()
-            st.markdown("### ⚙️ 第三步：执行分析")
+            st.markdown("### ⚙️ 运行模型")
 
             if st.button("▶️ 开始执行分析", type="primary", width='stretch'):
                 st.session_state.report_html = None
@@ -491,17 +457,11 @@ if st.session_state.survey_def is not None:
                 with col3:
                     st.metric("⏱️ 总耗时", f"{report.total_duration:.1f}s")
 
-                with st.expander("📋 查看执行详情"):
-                    for result in report.results:
-                        icon = {"success": "✅", "failed": "❌", "skipped": "⏭️", "not_applicable": "⊘"}.get(result.status, "❓")
-                        if result.status == "success":
-                            st.success(f"{icon} {result.method_name} ({result.duration_seconds:.1f}s)")
-                        else:
-                            st.error(f"{icon} {result.method_name}: {result.error_message}")
+                show_results(report)
 
                 # ── Report generation ──
                 st.divider()
-                st.markdown("### 📄 第四步：生成报告")
+                st.markdown("### 📄 导出报告")
 
                 if st.button("📥 生成完整报告", type="primary", width='stretch'):
                     with st.spinner("正在生成报告..."):
@@ -555,14 +515,3 @@ if st.session_state.survey_def is not None:
                     encoded = urllib.parse.quote(st.session_state.report_html.encode("utf-8"))
                     data_uri = f"data:text/html;charset=utf-8,{encoded}"
                     st.iframe(src=data_uri, height=600, width='stretch')
-
-# ─── Footer ──────────────────────────────────────────────────────────
-
-st.divider()
-st.markdown(
-    "<p style='text-align:center; color:#999; font-size:0.8rem;'>"
-    "Survey Auto Analyzer v1.0 | Powered by Python + Streamlit + DeepSeek AI | "
-    "仅本地运行，数据不会上传到任何服务器"
-    "</p>",
-    unsafe_allow_html=True,
-)

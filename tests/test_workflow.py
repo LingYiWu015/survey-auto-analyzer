@@ -49,3 +49,22 @@ class SurveyWorkflow(unittest.TestCase):
         self.assertFalse(app.session_state.history)
         click("移除当前")
         self.assertIsNone(app.session_state.survey_def)
+
+    def test_example_and_results(self):
+        app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=30).run()
+
+        def click(label):
+            next(b for b in app.button if label in b.label).click().run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+
+        click("体验示例")
+        self.assertTrue(any(x.label == "查看题目" for x in app.selectbox))
+        app.radio[0].set_value(app.radio[0].options[1]).run()
+        click("开始智能")
+        app.multiselect[0].set_value(["regression"]).run()
+        click("开始执行")
+        method = next(x for x in app.selectbox if x.label == "查看方法")
+        method.set_value("regression").run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any(b.label == "下载此表" for b in app.get("download_button")))
