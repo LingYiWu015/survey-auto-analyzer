@@ -22,19 +22,25 @@ def check_applicability(survey_def) -> Tuple[bool, str]:
 def run(survey_def, **kwargs) -> dict:
     """Run linear regression on numeric variables.
 
-    Uses the last Likert column as tentative DV.
-    In practice, user should specify DV via the UI.
+    Use the requested target or default to the first available scale.
     """
     df = survey_def.df
     num_cols = get_numeric_columns(survey_def)[:15]
-    data = ensure_numeric(df, num_cols).dropna()
+    target = kwargs.get("target")
+    if target is not None:
+        if target not in get_numeric_columns(survey_def):
+            raise ValueError("目标变量必须是数值或量表列")
+        num_cols = [target] + [c for c in get_numeric_columns(survey_def) if c != target][:14]
+    data = ensure_numeric(df, num_cols)[num_cols].dropna()
 
     if len(data) < 30:
         return {"tables": [], "charts": [], "interpretation": "样本量不足（<30）", "warnings": ["样本量<30"]}
 
     # Use the first Likert column as tentative DV, rest as IVs
     likert_cols = survey_def.get_questions_by_type("likert_scale")
-    if likert_cols:
+    if target is not None:
+        dv_col = target
+    elif likert_cols and likert_cols[0].col_name in num_cols:
         dv_col = likert_cols[0].col_name
     else:
         dv_col = num_cols[-1]
@@ -105,7 +111,7 @@ def run(survey_def, **kwargs) -> dict:
             pass
 
     except Exception as e:
-        warnings.append(f"回归分析异常: {e}")
+        raise ValueError(f"回归分析异常: {e}") from e
 
     # ── Lasso (variable selection) ──
     try:

@@ -39,6 +39,7 @@ def _map_likert_text(series: pd.Series) -> Optional[pd.Series]:
     Returns mapped Series if successful, None otherwise.
     """
     text_to_num = {
+        "不太同意": 2, "比较同意": 4,
         "非常不满意": 1, "不满意": 2, "一般": 3, "满意": 4, "非常满意": 5,
         "非常不同意": 1, "不同意": 2, "中立": 3, "同意": 4, "非常同意": 5,
         "非常不赞同": 1, "不赞同": 2, "一般": 3, "赞同": 4, "非常赞同": 5,

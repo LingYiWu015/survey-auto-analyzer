@@ -96,8 +96,14 @@ def parse_survey(filepath: str, sheet_name: int = 0) -> SurveyDefinition:
     # Load data
     df, platform = load_data(filepath, sheet_name)
 
-    # Classify all columns
+    return survey_from_frame(df, platform, filepath)
+
+
+def survey_from_frame(df: pd.DataFrame, platform="generic", filepath="", corrections=None):
+    """Rebuild all question statistics after editing responses."""
+
     classification = classify_all_columns(df)
+    classification.update(corrections or {})
 
     # Build SurveyDefinition
     survey = SurveyDefinition(
@@ -171,4 +177,4 @@ def _clean_question_label(col_name: str) -> str:
 
 def get_analysis_summary(survey: SurveyDefinition) -> pd.DataFrame:
     """Generate a summary of the parsed survey for display."""
-    return get_variable_summary(survey.df)
+    return get_variable_summary(survey.df, {q.col_name: q.var_type for q in survey.questions})

@@ -17,7 +17,12 @@ sys.path.insert(0, str(Path(__file__).parent))
 import streamlit as st
 import pandas as pd
 import json
+import tempfile
+from uuid import uuid4
 from datetime import datetime
+from src.parser.survey_parser import survey_from_frame
+from src.parser.variable_classifier import _type_label
+from src.utils.data_utils import get_numeric_columns
 from typing import Dict, List, Optional
 
 # Import project modules
@@ -34,33 +39,26 @@ from src.reporter.generator import generate_draft_report, generate_full_report
 
 def _build_method_registry() -> Dict:
     """Build the method registry for the execution runner."""
-    from src.executor.methods import (
-        reliability, descriptive, ttest_anova, correlation,
-        regression, factor_analysis, clustering, correspondence,
-        chi_square, runs_test, nps, sentiment, lda_topic,
-        tfidf, so_pmi, sdgs, fuzzy_eval, ccsi_acsi, fsqca,
-    )
-
     return {
-        "reliability": reliability,
-        "descriptive": descriptive,
-        "ttest_anova": ttest_anova,
-        "correlation": correlation,
-        "regression": regression,
-        "factor_analysis": factor_analysis,
-        "clustering": clustering,
-        "correspondence": correspondence,
-        "chi_square": chi_square,
-        "runs_test": runs_test,
-        "nps": nps,
-        "sentiment": sentiment,
-        "lda_topic": lda_topic,
-        "tfidf": tfidf,
-        "so_pmi": so_pmi,
-        "sdgs": sdgs,
-        "fuzzy_eval": fuzzy_eval,
-        "ccsi_acsi": ccsi_acsi,
-        "fsqca": fsqca,
+        "reliability": "src.executor.methods.reliability",
+        "descriptive": "src.executor.methods.descriptive",
+        "ttest_anova": "src.executor.methods.ttest_anova",
+        "correlation": "src.executor.methods.correlation",
+        "regression": "src.executor.methods.regression",
+        "factor_analysis": "src.executor.methods.factor_analysis",
+        "clustering": "src.executor.methods.clustering",
+        "correspondence": "src.executor.methods.correspondence",
+        "chi_square": "src.executor.methods.chi_square",
+        "runs_test": "src.executor.methods.runs_test",
+        "nps": "src.executor.methods.nps",
+        "sentiment": "src.executor.methods.sentiment",
+        "lda_topic": "src.executor.methods.lda_topic",
+        "tfidf": "src.executor.methods.tfidf",
+        "so_pmi": "src.executor.methods.so_pmi",
+        "sdgs": "src.executor.methods.sdgs",
+        "fuzzy_eval": "src.executor.methods.fuzzy_eval",
+        "ccsi_acsi": "src.executor.methods.ccsi_acsi",
+        "fsqca": "src.executor.methods.fsqca",
     }
 
 
@@ -105,7 +103,35 @@ for k, v in _defaults.items():
     if k not in st.session_state:
         st.session_state[k] = v
 
-# ─── Sidebar ─────────────────────────────────────────────────────────
+
+def reset_analysis(survey=None):
+    st.session_state.update(_defaults)
+    st.session_state.survey_def = survey
+    st.session_state.pop("_method_multiselect", None)
+    if survey is None:
+        st.session_state.corrections = {}
+    st.session_state.revision = st.session_state.get("revision", 0) + 1
+
+
+def apply_changes(frame, corrections):
+    old = st.session_state.survey_def
+    updated = survey_from_frame(frame, old.platform, old.filepath, corrections)
+    st.session_state.corrections = corrections
+    reset_analysis(updated)
+    st.rerun()
+
+
+def save_report(html, kind):
+    st.session_state.report_html = html
+    st.session_state.history[uuid4().hex] = {
+        "name": Path(st.session_state.survey_def.filepath).stem,
+        "details": f"{kind} · {datetime.now():%m-%d %H:%M}",
+        "html": html,
+    }
+    st.rerun()
+
+
+# Sidebar
 
 with st.sidebar:
     st.markdown("## ⚙️ 配置")
@@ -145,14 +171,24 @@ with st.sidebar:
     st.markdown("[📖 方法手册](../surveys_project/)")
 
     # ── History ──
-    if "history" not in st.session_state:
-        st.session_state.history = []
-    if st.session_state.history:
-        st.divider()
-        st.markdown("#### 📜 历史记录")
-        for h in st.session_state.history[-5:]:
-            st.caption(f"📄 {h['name']} ({h['date']})")
-            st.caption(f"   {h['methods']} 个方法 | {h['status']}")
+    history = st.session_state.setdefault("history", {})
+    if history:
+        st.markdown("#### 本次会话的报告")
+        for uid, item in reversed(history.items()):
+            with st.expander(item["name"]):
+                st.caption(item["details"])
+                name = st.text_input("报告名称", item["name"], key=f"name_{uid}")
+                if st.button("重命名", key=f"rename_{uid}", disabled=not name.strip()):
+                    item["name"] = name.strip()
+                    st.rerun()
+                st.download_button("下载", item["html"], item["name"] + ".html",
+                                   "text/html", key=f"download_{uid}")
+                if st.button("删除", key=f"delete_{uid}"):
+                    if st.session_state.report_html is item["html"]:
+                        st.session_state.report_html = None
+                    del history[uid]
+                    st.rerun()
+
 
 # ─── Main Content ────────────────────────────────────────────────────
 
@@ -180,35 +216,29 @@ st.divider()
 
 st.markdown("### 📥 第一步：上传问卷数据")
 
+def clear_upload():
+    reset_analysis()
+    st.session_state.upload_index = st.session_state.get("upload_index", 0) + 1
+
+
 uploaded_file = st.file_uploader(
-    "拖拽或选择问卷数据文件",
+    key=f"upload_{st.session_state.get('upload_index', 0)}",
+    label="拖拽或选择问卷数据文件",
     type=["csv", "xlsx", "xls"],
-    help="支持 CSV、Excel 格式。兼容问卷星、腾讯问卷、Google Forms 导出格式。",
+    on_change=reset_analysis,
 )
 
-if uploaded_file:
-    # Save to temp file
-    import tempfile
-    suffix = Path(uploaded_file.name).suffix
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        tmp.write(uploaded_file.getvalue())
-        tmp_path = tmp.name
-
-    # Track file change: clear analysis state when a new file is uploaded
-    file_id = f"{uploaded_file.name}_{uploaded_file.size}"
-    last_file_id = st.session_state.get("_last_file_id")
-    if last_file_id is None or last_file_id != file_id:
-        # New file — reset analysis state
-        for key in ["survey_def", "recommendations", "scored_methods",
-                     "llm_result", "execution_report", "selected_methods",
-                     "report_html", "_type_corrections"]:
-            st.session_state[key] = None if key != "selected_methods" else []
-        st.session_state["_last_file_id"] = file_id
-
+if uploaded_file or st.session_state.survey_def is not None:
+    st.button('移除当前问卷', on_click=clear_upload)
     try:
-        with st.spinner("🔍 正在解析问卷结构..."):
-            survey_def = parse_survey(tmp_path)
-            st.session_state.survey_def = survey_def
+        survey_def = st.session_state.survey_def
+        if survey_def is None:
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / Path(uploaded_file.name).name
+                path.write_bytes(uploaded_file.getvalue())
+                survey_def = parse_survey(str(path))
+                survey_def.filepath = uploaded_file.name
+                st.session_state.survey_def = survey_def
 
         # ─── Show parsing results ──────────────────────────────────
         col1, col2, col3 = st.columns(3)
@@ -229,49 +259,31 @@ if uploaded_file:
             height=min(400, 35 * len(display_df) + 38),
         )
 
-        # Editable type corrections
-        corrections = st.session_state.get("_type_corrections")
-        if corrections is None:
-            corrections = {}
-            st.session_state["_type_corrections"] = corrections
-        with st.expander("✏️ 修正题目类型（可选）"):
-            for _, row in display_df.iterrows():
-                col_name = row["题目"]
-                current_type = row["变量类型"]
-                # Use user's previous correction if available, else auto-detected
-                saved_type = corrections.get(col_name, current_type)
-                type_options = ["single_choice", "multi_choice", "likert_scale", "continuous", "text", "nps", "demographic"]
-                type_labels = ["单选题", "多选题", "Likert量表", "连续数值", "开放文本", "NPS评分", "人口统计"]
-                default_idx = type_options.index(saved_type) if saved_type in type_options else 0
-                new_type = st.selectbox(
-                    f"{col_name[:80]}",
-                    options=type_options,
-                    format_func=lambda x, labels=type_labels, opts=type_options: labels[opts.index(x)] if x in opts else x,
-                    index=default_idx,
-                    key=f"type_{col_name}",
-                )
-                corrections[col_name] = new_type
-            st.session_state["_type_corrections"] = corrections
+        revision = st.session_state.revision
+        corrections = st.session_state.corrections.copy()
+        with st.expander("修正题型"), st.form(f"types_{revision}"):
+            options = ["single_choice", "multi_choice", "likert_scale", "continuous",
+                       "text", "nps", "demographic", "unknown"]
+            for q in survey_def.questions:
+                choice = st.selectbox(q.col_name, options, index=options.index(q.var_type),
+                                      format_func=_type_label, key=f"{revision}_{q.col_name}")
+                if choice != q.var_type:
+                    corrections[q.col_name] = choice
+            if st.form_submit_button("保存题型"):
+                apply_changes(survey_def.df, corrections)
 
-            if st.button("🔄 应用题型修正并重新分析", width='stretch'):
-                # Apply corrections to survey_def
-                for col_name, new_type in corrections.items():
-                    q = survey_def.get_question(col_name)
-                    if q:
-                        old_type = q.var_type
-                        q.var_type = new_type
-                        # Update var_types_summary
-                        if old_type in survey_def.var_types_summary:
-                            survey_def.var_types_summary[old_type] -= 1
-                        survey_def.var_types_summary[new_type] = survey_def.var_types_summary.get(new_type, 0) + 1
-                # Clear analysis cache to force re-analysis with new types
-                st.session_state.recommendations = None
-                st.session_state.scored_methods = None
-                st.session_state.llm_result = None
-                st.session_state.execution_report = None
-                st.session_state.report_html = None
-                st.success("✅ 题型已修正！请重新点击「开始智能分析」")
-                st.rerun()
+        with st.expander("查看和编辑答卷"):
+            st.caption("双击修改，底部新增，选中行后可删除。保存后需重新分析，原文件不变。")
+            with st.form(f"rows_{revision}"):
+                frame = st.data_editor(survey_def.df, num_rows="dynamic", hide_index=True,
+                                       key=f"responses_{revision}")
+                if st.form_submit_button("保存答卷"):
+                    if frame.empty:
+                        st.warning("请保留至少一份答卷。")
+                    else:
+                        apply_changes(frame.reset_index(drop=True), st.session_state.corrections)
+            st.download_button("下载当前数据", survey_def.df.to_csv(index=False).encode("utf-8-sig"),
+                               "responses.csv", "text/csv")
 
     except Exception as e:
         st.error(f"❌ 文件解析失败: {e}")
@@ -283,7 +295,8 @@ if st.session_state.survey_def is not None:
     st.markdown("### 🧠 第二步：智能分析")
 
     # ── Button: trigger analysis computation (only runs once per click) ──
-    if st.button("🚀 开始智能分析", type="primary", width='stretch'):
+    if st.button("🚀 开始智能分析", type="primary", width="stretch"):
+        reset_analysis(st.session_state.survey_def)
         survey_def = st.session_state.survey_def
         llm_suggestions = None
 
@@ -407,6 +420,16 @@ if st.session_state.survey_def is not None:
             key="_method_multiselect",
         )
         st.session_state.selected_methods = selected
+        target = None
+        if is_full_mode and "regression" in selected:
+            columns = get_numeric_columns(survey_def)
+            target = st.selectbox("回归因变量", [None, *columns],
+                                  format_func=lambda col: col or "自动选择")
+        settings = (is_full_mode, tuple(selected), target)
+        if settings != st.session_state.get("settings"):
+            st.session_state.settings = settings
+            st.session_state.execution_report = None
+            st.session_state.report_html = None
 
         # ── LLM hypotheses ──
         if st.session_state.llm_result:
@@ -428,6 +451,7 @@ if st.session_state.survey_def is not None:
             st.markdown("### ⚙️ 第三步：执行分析")
 
             if st.button("▶️ 开始执行分析", type="primary", width='stretch'):
+                st.session_state.report_html = None
                 registry = _build_method_registry()
                 runner = AnalysisRunner(registry)
 
@@ -448,6 +472,7 @@ if st.session_state.survey_def is not None:
                         survey_def,
                         method_ids=selected,
                         progress_callback=progress_callback,
+                        target=target,
                     )
                     st.session_state.execution_report = report
 
@@ -486,17 +511,7 @@ if st.session_state.survey_def is not None:
                             st.session_state.recommendations,
                             {},
                         )
-                        st.session_state.report_html = html
-                    st.success("报告生成完成！")
-
-                    # Record to history
-                    st.session_state.history.append({
-                        "name": Path(uploaded_file.name).stem if uploaded_file else "Unknown",
-                        "date": datetime.now().strftime("%m-%d %H:%M"),
-                        "methods": f"{report.n_success}/{len(report.results)}",
-                        "status": "完成" if report.n_failed == 0 else f"{report.n_failed}项失败",
-                    })
-
+                        save_report(html, f"完整报告 · {report.n_success}/{len(report.results)} 项成功")
                 if st.session_state.report_html:
                     st.download_button(
                         label="⬇️ 下载 HTML 报告",
@@ -525,8 +540,7 @@ if st.session_state.survey_def is not None:
                         st.session_state.recommendations,
                         hypotheses,
                     )
-                    st.session_state.report_html = html
-                st.success("草稿报告生成完成！")
+                    save_report(html, "草稿")
 
             if st.session_state.report_html:
                 st.download_button(

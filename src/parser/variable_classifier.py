@@ -43,6 +43,7 @@ _NPS_KEYWORDS = [
 _LIKERT_VALUE_PATTERNS = [
     # Chinese standard 5-point
     {"非常不满意", "不满意", "一般", "满意", "非常满意"},
+    {"非常不同意", "不太同意", "一般", "比较同意", "非常同意"},
     {"非常不同意", "不同意", "中立", "同意", "非常同意"},
     {"非常不赞同", "不赞同", "一般", "赞同", "非常赞同"},
     {"从不", "很少", "有时", "经常", "总是"},
@@ -244,13 +245,14 @@ def _group_multi_choice(multi_cols: List[str], result: Dict[str, str]):
                 pass
 
 
-def get_variable_summary(df: pd.DataFrame) -> pd.DataFrame:
+def get_variable_summary(df: pd.DataFrame, corrections=None) -> pd.DataFrame:
     """Generate a summary DataFrame of classified variables.
 
     Returns DataFrame with columns:
         column_name, variable_type, n_unique, n_missing, missing_rate, sample_values
     """
     classification = classify_all_columns(df)
+    classification.update(corrections or {})
     rows = []
 
     for col in df.columns:

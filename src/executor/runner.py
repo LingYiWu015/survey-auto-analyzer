@@ -166,6 +166,11 @@ class AnalysisRunner:
 
         t0 = time.time()
         try:
+            # Load optional dependencies only for the requested method.
+            if isinstance(func, str):
+                from importlib import import_module
+                func = import_module(func)
+
             # Check applicability first
             if hasattr(func, "check_applicability"):
                 applicable, reason = func.check_applicability(survey_def)
