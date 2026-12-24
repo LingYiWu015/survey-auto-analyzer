@@ -1,0 +1,5 @@
+-r requirements.txt
+fastapi>=0.115
+python-multipart>=0.0.20
+uvicorn>=0.30
+python-docx>=1.1

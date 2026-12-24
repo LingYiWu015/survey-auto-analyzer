@@ -1,3 +1,22 @@
+## 本机版问卷研究室
+
+在仓库根目录使用 Python 3.11+ 和 Node.js 22.12+。建议单独创建虚拟环境。
+
+```sh
+python -m pip install -r requirements-web.txt
+npm --prefix web ci
+npm --prefix web run build
+python -m uvicorn src.api:app --host 127.0.0.1 --port 8764
+```
+
+打开 http://127.0.0.1:8764 。可以先体验示例，再导入自己的 CSV 或 Excel。数据概览支持修改题型，答卷明细支持增删、编辑、搜索及 CSV 导出。保存修改后重新运行分析会生成新报告。历史报告记录运行时的结果和样本量，不保留每版原始数据。删除项目会同时删除其报告。
+
+项目默认保存在用户目录的 `.survey-workspace.sqlite3`，可用环境变量 `SURVEY_DB` 指定路径。此版本供单人本机使用，无账号隔离，不要直接开放公网。文本方法依赖另见 requirements.txt。旧版 Streamlit 入口保留。
+
+安装 Chrome 后可在仓库根目录运行 `python -m tests.browser_check` 或设置 PYTHONPATH 为仓库根目录后运行 `python tests/browser_check.py`。测试使用临时数据库，需要端口 8764 空闲。
+
+---
+
 # Survey Auto Analyzer — 智能问卷分析系统
 
 上传问卷数据 → 自动识别题型 → AI 匹配分析方法 → 自动生成报告
