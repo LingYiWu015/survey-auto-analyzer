@@ -1,3 +1,4 @@
+import { ClusterSetup, ClusterView } from "./Cluster";
 import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -505,6 +506,20 @@ function App() {
             )}
             {page === 2 && (
               <>
+                <ClusterSetup
+                  key={p.id}
+                  columns={p.numeric}
+                  submit={(plan) =>
+                    task(async () => {
+                      const id = await api(
+                        "projects/" + p.id + "/cluster",
+                        "POST",
+                        plan,
+                      );
+                      await load(p.id, 3, id);
+                    })
+                  }
+                />
                 <header>
                   <h3>已选 {methods.length} 项</h3>
                   <button
@@ -585,7 +600,11 @@ function App() {
                   <p>
                     {run.date} · {run.count} 份答卷
                   </p>
-                  <Results run={run} />
+                  {run.cluster ? (
+                    <ClusterView key={run.id} run={run} />
+                  ) : (
+                    <Results run={run} />
+                  )}
                 </>
               ) : (
                 <article>尚无报告，请先运行模型分析。</article>

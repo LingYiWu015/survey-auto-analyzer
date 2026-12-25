@@ -110,7 +110,7 @@ def classify_column(
     meta_patterns = [
         r"^(序号|编号|id|no\.?\d*)$",
         r"(提交时间|开始时间|结束时间|答卷时长|所用时间|timestamp|time)",
-        r"(ip|ip地址|ipaddr|来源|渠道|browser|浏览器)",
+        r"^(?:来自ip|ip|ip地址|ipaddr|来源|来源详情|渠道|来源渠道|渠道名称|browser|浏览器)$",
         r"(审核|审核状态|是否有效|标记)",
     ]
     for pat in meta_patterns:

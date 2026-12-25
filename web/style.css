@@ -316,3 +316,31 @@ button:disabled {
     gap: 3px;
   }
 }
+.plotmenu,
+.dimension {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 12px 0;
+}
+.dimension {
+  padding: 10px;
+  background: #f4f7fa;
+  border-radius: 10px;
+}
+.dimension button {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.plotmenu button[aria-pressed="true"] {
+  background: #123f50;
+  color: white;
+}
+.clusterplot {
+  display: block;
+  width: 100%;
+  max-height: 62vh;
+  object-fit: contain;
+  margin: 18px 0;
+}

@@ -14,6 +14,7 @@ from fastapi import FastAPI, HTTPException, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .cluster_bundle import ClusterPlan, compute, package
 from .engine.rule_engine import get_analysis_plan
 from .executor.runner import AnalysisRunner
 from .engine.rules import get_all_methods
@@ -32,6 +33,7 @@ def database():
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("CREATE TABLE IF NOT EXISTS projects(id INTEGER PRIMARY KEY, name TEXT, data TEXT, platform TEXT, types TEXT)")
         db.execute("CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY, project INTEGER REFERENCES projects ON DELETE CASCADE, name TEXT, data TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS figures(run INTEGER REFERENCES runs ON DELETE CASCADE, pos INTEGER, title TEXT, png BLOB, PRIMARY KEY(run,pos))")
         yield db
 
 
@@ -137,6 +139,54 @@ def execute(key: int, plan: Plan):
                           (key, stamp, pd.Series(data).to_json(force_ascii=False))).lastrowid
 
 
+@app.post("/api/projects/{key}/cluster")
+def cluster(key: int, plan: ClusterPlan):
+    from .cluster_charts import render
+
+    s = load(key)
+    try:
+        stats = compute(s.df, plan)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    charts = render(stats)
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    data = dict(project=s.filepath, count=s.sample_size, date=stamp,
+                cluster=stats, figures=list(charts), results=[])
+    with database() as db:
+        rid = db.execute("INSERT INTO runs(project,name,data) VALUES(?,?,?)",
+                         (key, "聚类 · " + stamp, json.dumps(data, allow_nan=False))).lastrowid
+        db.executemany("INSERT INTO figures VALUES(?,?,?,?)",
+                       [(rid, i, name, png) for i, (name, png) in enumerate(charts.items())])
+    return rid
+
+
+@app.get("/api/runs/{key}/figures/{pos}")
+def figure(key: int, pos: int):
+    with database() as db:
+        item = db.execute("SELECT png FROM figures WHERE run=? AND pos=?", (key, pos)).fetchone()
+    if not item:
+        raise HTTPException(404)
+    return Response(item[0], media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+def cluster_export(run):
+    from .cluster_report import build
+
+    with database() as db:
+        charts = dict(db.execute("SELECT title,png FROM figures WHERE run=? ORDER BY pos", (run["id"],)))
+    stats = run["cluster"]
+    return charts, build(stats, charts, run["project"], stats["plan"]["source_note"])
+
+
+@app.get("/api/runs/{key}/bundle")
+def bundle(key: int):
+    run = result(key)
+    if "cluster" not in run:
+        raise HTTPException(404)
+    return Response(package(run, *cluster_export(run)), media_type="application/zip",
+                    headers={"Content-Disposition": f"attachment; filename=cluster-{key}.zip"})
+
+
 @app.get("/api/runs/{key}")
 def result(key: int):
     row = read("runs", key)
@@ -146,6 +196,9 @@ def result(key: int):
 @app.get("/api/runs/{key}/word")
 def word(key: int):
     run = result(key)
+    if "cluster" in run:
+        return Response(cluster_export(run)[1], media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        headers={"Content-Disposition": f"attachment; filename=cluster-{key}.docx"})
     doc = Document()
     doc.add_heading(run["project"], 0)
     doc.add_paragraph(f"{run['name']}   /   {run['count']} 份答卷   /   {run['date']}")
