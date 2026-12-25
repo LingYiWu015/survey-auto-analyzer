@@ -1,4 +1,4 @@
-"""LDA 主题模型 — gensim LDA 主题提取."""
+"""LDA 主题模型 — sklearn LDA 主题提取."""
 
 import pandas as pd
 import numpy as np
@@ -26,7 +26,8 @@ def run(survey_def, n_topics: int = 5, **kwargs) -> dict:
 
     try:
         import jieba
-        from gensim import corpora, models
+        from sklearn.decomposition import LatentDirichletAllocation
+        from sklearn.feature_extraction.text import CountVectorizer
     except ImportError as e:
         return {
             "tables": [], "charts": [],
@@ -57,29 +58,18 @@ def run(survey_def, n_topics: int = 5, **kwargs) -> dict:
         if len(tokenized) < 10:
             continue
 
-        # Build dictionary and corpus
-        dictionary = corpora.Dictionary(tokenized)
-        dictionary.filter_extremes(no_below=2, no_above=0.8)
-        corpus = [dictionary.doc2bow(text) for text in tokenized]
-
-        # Train LDA
-        actual_topics = min(n_topics, len(dictionary) // 10, 10)
-        actual_topics = max(2, actual_topics)
-
         try:
-            lda_model = models.LdaModel(
-                corpus=corpus,
-                id2word=dictionary,
-                num_topics=actual_topics,
-                random_state=42,
-                passes=10,
-                alpha="auto",
-            )
-
-            # Extract topic words
+            vectorizer = CountVectorizer(analyzer=lambda words: words, min_df=2, max_df=.8)
+            corpus = vectorizer.fit_transform(tokenized)
+            vocabulary = vectorizer.get_feature_names_out()
+            if len(vocabulary) < 2:
+                warnings.append(f"{col} 有效词汇不足")
+                continue
+            actual_topics = max(2, min(n_topics, len(vocabulary) // 10, 10))
+            lda_model = LatentDirichletAllocation(n_components=actual_topics, random_state=42).fit(corpus)
             topic_rows = []
-            for topic_id in range(actual_topics):
-                words = lda_model.show_topic(topic_id, topn=10)
+            for topic_id, weights in enumerate(lda_model.components_):
+                words = [(vocabulary[i], weights[i]) for i in weights.argsort()[::-1][:10]]
                 topic_words = ", ".join([w for w, _ in words])
                 topic_rows.append({
                     "主题": f"主题{topic_id + 1}",

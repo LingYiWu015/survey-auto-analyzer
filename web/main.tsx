@@ -1,3 +1,11 @@
+import {
+  Appearance,
+  Directory,
+  Parameters,
+  remember,
+  Method,
+  Fields,
+} from "./Directory";
 import { ClusterSetup, ClusterView } from "./Cluster";
 import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -75,7 +83,16 @@ function Results({ run }) {
       {run.results.map((r) => (
         <article key={r.method_id}>
           <h3>{r.method_name}</h3>
-          <p>{r.error_message || r.interpretation}</p>
+          {r.error_message && <p role="alert">{r.error_message}</p>}
+          {r.interpretation && !r.tables.length && (
+            <p role="status">{r.interpretation}</p>
+          )}
+          {r.interpretation && r.tables.length > 0 && (
+            <details>
+              <summary>分析结果</summary>
+              <p>{r.interpretation}</p>
+            </details>
+          )}
           {r.warnings.map((w, i) => (
             <p key={i}>{w}</p>
           ))}
@@ -126,6 +143,10 @@ function Results({ run }) {
   );
 }
 function App() {
+  const [all, A] = useState<Method[]>([]),
+    [home, H] = useState(true),
+    [fields, U] = useState<Fields>({}),
+    [pending, J] = useState("");
   const [list, L] = useState<Item[]>([]),
     [p, P] = useState<Project>(),
     [page, G] = useState(0),
@@ -137,6 +158,7 @@ function App() {
     [error, E] = useState(""),
     [dirty, D] = useState(false),
     [filter, F] = useState(""),
+    [limit, limitTo] = useState(10),
     [offset, O] = useState(0);
   async function task(fn) {
     B(true);
@@ -155,9 +177,14 @@ function App() {
     const key = id ?? items[0]?.id;
     const project = key ? await api("projects/" + key) : undefined;
     P(project);
+    U({});
+    H(!project);
+    J("");
+    window.scrollTo(0, 0);
     G(tab);
     D(false);
     Q(0);
+    limitTo(10);
     O(0);
     F("");
     T("");
@@ -166,7 +193,11 @@ function App() {
     R(last && tab === 3 ? await api("runs/" + last) : null);
   }
   useEffect(() => {
-    task(() => load());
+    task(async () => {
+      A(await api("methods"));
+      await load();
+      H(true);
+    });
   }, []);
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {
@@ -180,7 +211,10 @@ function App() {
     if (!leave()) return;
     const body = new FormData();
     if (file) body.append("file", file);
-    task(async () => load(await api("projects", "POST", body)));
+    task(async () => {
+      await load(await api("projects", "POST", body), pending ? 2 : 0);
+      if (pending) M([pending]);
+    });
   }
   function actions(item: Item, isRun = false) {
     const path = (isRun ? "runs/" : "projects/") + item.id;
@@ -245,6 +279,20 @@ function App() {
         <h2>
           <ChartNoAxesCombined /> 问卷研究室
         </h2>
+        <button
+          className={home ? "active" : ""}
+          onClick={() => {
+            if (leave()) {
+              H(true);
+              J("");
+              window.scrollTo(0, 0);
+            }
+          }}
+        >
+          <LayoutDashboard />
+          功能导览
+        </button>
+        <Appearance />
         <label className="primary">
           <Plus />
           导入问卷
@@ -258,29 +306,91 @@ function App() {
             }}
           />
         </label>
-        <small>项目库 · {list.length}</small>
+        <h3 className="lib">项目库 · {list.length}</h3>
         {list.map((x) => (
           <button
             key={x.id}
-            className={x.id === p?.id ? "active" : ""}
+            className={!home && x.id === p?.id ? "active" : ""}
             onClick={() => leave() && task(() => load(x.id))}
           >
             {x.name}
           </button>
         ))}
-        <footer>本机工作空间 · SQLite</footer>
       </aside>
       <main>
         {error && <p role="alert">{error}</p>}
-        {!p ? (
-          <article className="welcome">
-            <small>SURVEY LAB　 /　01</small>
-            <h1>从第一份问卷开始</h1>
-            <p>导入 Excel 或 CSV，检查答卷、探索分布，再生成分析报告。</p>
-            <button className="primary" onClick={() => create()}>
-              打开示例项目 <ArrowRight />
-            </button>
-          </article>
+        {home || !p ? (
+          <>
+            <header>
+              <h1>功能导览</h1>
+              {p && (
+                <select
+                  aria-label="当前项目"
+                  value={p.id}
+                  onChange={(e) => {
+                    const key = +e.target.value;
+                    task(async () => {
+                      await load(key);
+                      H(true);
+                    });
+                  }}
+                >
+                  {list.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button onClick={() => create()}>
+                打开示例项目 <ArrowRight />
+              </button>
+            </header>
+            {p && (
+              <div className="quick">
+                {[LayoutDashboard, Table2, FlaskConical, Files].map(
+                  (Icon, i) => (
+                    <button key={i} onClick={() => task(() => load(p.id, i))}>
+                      <Icon />
+                      {pages[i]}
+                    </button>
+                  ),
+                )}
+              </div>
+            )}
+            {pending && (
+              <article className="pending">
+                <h3>{all.find((m) => m.id === pending)?.name}</h3>
+                <label className="primary">
+                  导入数据
+                  <input
+                    type="file"
+                    hidden
+                    accept=".csv,.xlsx,.xls"
+                    onChange={(e) =>
+                      e.target.files[0] && create(e.target.files[0])
+                    }
+                  />
+                </label>
+                <button onClick={() => create()}>使用示例</button>
+                <button onClick={() => J("")}>取消</button>
+              </article>
+            )}
+            <Directory
+              all={all}
+              onPick={(key) => {
+                if (!p) {
+                  J(key);
+                  window.scrollTo(0, 0);
+                  return;
+                }
+                task(async () => {
+                  await load(p.id, 2);
+                  M([key]);
+                });
+              }}
+            />
+          </>
         ) : (
           <>
             <header>
@@ -327,7 +437,7 @@ function App() {
                     ["答案完全重复行", p.duplicates],
                   ].map(([k, v]) => (
                     <article key={k}>
-                      <small>{k}</small>
+                      <div>{k}</div>
                       <strong>{v}</strong>
                     </article>
                   ))}
@@ -347,31 +457,41 @@ function App() {
                         <p>
                           有效 {p.data.length - question.missing}　缺失{" "}
                           {question.missing}　
-                          {counts.size > 10 ? "仅列前十项" : ""}
-                          {question.type === "multi_choice"
-                            ? " 按选项组合统计"
-                            : ""}
+                          {question.type === "multi_choice" ? "选项组合" : ""}
+                          {counts.size > 10 && (
+                            <select
+                              aria-label="显示数量"
+                              value={limit}
+                              onChange={(e) => limitTo(+e.target.value)}
+                            >
+                              <option value={10}>前 10</option>
+                              <option value={20}>前 20</option>
+                              <option value={0}>全部</option>
+                            </select>
+                          )}
                         </p>
-                        {ranked.slice(0, 10).map(([name, n]) => {
-                          const pct =
-                            (
-                              (100 * n) /
-                              (p.data.length - question.missing)
-                            ).toFixed(1) + "%";
-                          return (
-                            <div key={name} className="bar">
-                              <header>
-                                <span>{name}</span>
-                                <b>
-                                  {n} · {pct}
-                                </b>
-                              </header>
-                              <div>
-                                <i style={{ width: pct }} />
+                        {ranked
+                          .slice(0, limit || ranked.length)
+                          .map(([name, n]) => {
+                            const pct =
+                              (
+                                (100 * n) /
+                                (p.data.length - question.missing)
+                              ).toFixed(1) + "%";
+                            return (
+                              <div key={name} className="bar">
+                                <header>
+                                  <span>{name}</span>
+                                  <b>
+                                    {n} · {pct}
+                                  </b>
+                                </header>
+                                <div>
+                                  <i style={{ width: pct }} />
+                                </div>
                               </div>
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
                         <header>
                           题型
                           <select
@@ -394,7 +514,7 @@ function App() {
                   </article>
                   <article>
                     <h3>缺失情况</h3>
-                    <p>点击题目查看分布</p>
+
                     {p.questions
                       .map((x, i) => ({ ...x, i }))
                       .sort((a, b) => b.missing - a.missing)
@@ -409,7 +529,6 @@ function App() {
                           <b>{x.missing} 份</b>
                         </button>
                       ))}
-                    <p>重复行仅比较题目答案，不含平台元数据。未自动删除。</p>
                   </article>
                 </div>
               </>
@@ -506,25 +625,57 @@ function App() {
             )}
             {page === 2 && (
               <>
-                <ClusterSetup
-                  key={p.id}
-                  columns={p.numeric}
-                  submit={(plan) =>
-                    task(async () => {
-                      const id = await api(
-                        "projects/" + p.id + "/cluster",
-                        "POST",
-                        plan,
-                      );
-                      await load(p.id, 3, id);
-                    })
-                  }
+                <div className="selection">
+                  <b>已选 {methods.length} 项</b>
+                  {methods.map((key) => (
+                    <button
+                      key={key}
+                      onClick={() => M(methods.filter((x) => x !== key))}
+                    >
+                      {all.find((m) => m.id === key)?.name} ×
+                    </button>
+                  ))}
+                  <button onClick={() => M([])}>清空</button>
+                </div>
+                <Parameters
+                  items={all.filter((m) => methods.includes(m.id))}
+                  fields={fields}
+                  update={U}
+                  numeric={p.numeric}
+                  columns={p.questions.map((q) => q.name)}
                 />
+                {methods.includes("clustering") && (
+                  <ClusterSetup
+                    key={p.id}
+                    columns={p.numeric}
+                    submit={(plan) =>
+                      task(async () => {
+                        const id = await api(
+                          "projects/" + p.id + "/cluster",
+                          "POST",
+                          plan,
+                        );
+                        remember(["clustering"]);
+                        await load(p.id, 3, id);
+                      })
+                    }
+                  />
+                )}
                 <header>
-                  <h3>已选 {methods.length} 项</h3>
+                  <h3>批量分析</h3>
                   <button
                     className="primary"
-                    disabled={!methods.length}
+                    disabled={
+                      !methods.length ||
+                      all.some(
+                        (m) =>
+                          methods.includes(m.id) &&
+                          m.args.length &&
+                          (m.args[0] === "multi"
+                            ? (fields[m.id]?.length || 0) < 2
+                            : m.args.some((_, i) => !fields[m.id]?.[i])),
+                      )
+                    }
                     onClick={() =>
                       task(async () => {
                         const id = await api(
@@ -532,11 +683,15 @@ function App() {
                           "POST",
                           {
                             methods,
+                            fields: Object.fromEntries(
+                              methods.map((k) => [k, fields[k] || []]),
+                            ),
                             target:
                               (methods.includes("regression") && target) ||
                               null,
                           },
                         );
+                        remember(methods);
                         await load(p.id, 3, id);
                       })
                     }
@@ -552,24 +707,18 @@ function App() {
                     ))}
                   </select>
                 )}
-                {p.methods.map((m) => (
-                  <article key={m.id}>
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={methods.includes(m.id)}
-                        onChange={(e) =>
-                          M(
-                            e.target.checked
-                              ? [...methods, m.id]
-                              : methods.filter((k) => k !== m.id),
-                          )
-                        }
-                      />
-                      {m.name}　<small>{m.description}</small>
-                    </label>
-                  </article>
-                ))}
+                <Directory
+                  all={all}
+                  selected={methods}
+                  recommended={p.methods.map((m) => m.id)}
+                  onPick={(key) =>
+                    M(
+                      methods.includes(key)
+                        ? methods.filter((x) => x !== key)
+                        : [...methods, key],
+                    )
+                  }
+                />
               </>
             )}
             {page === 3 &&

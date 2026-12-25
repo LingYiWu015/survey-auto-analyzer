@@ -1,9 +1,10 @@
-"""因子分析 — 探索性因子分析，主成分法，Varimax旋转."""
+"""因子分析 — 探索性因子分析，极大似然法，Varimax旋转."""
 
 import pandas as pd
 import numpy as np
 from typing import Tuple
-from factor_analyzer import FactorAnalyzer
+from sklearn.decomposition import FactorAnalysis
+from sklearn.preprocessing import StandardScaler
 
 from ...utils.data_utils import get_likert_columns, ensure_numeric
 
@@ -29,9 +30,9 @@ def run(survey_def, n_factors: int = None, **kwargs) -> dict:
 
     # ── Determine number of factors ──
     try:
-        fa_full = FactorAnalyzer(rotation=None, n_factors=len(likert_cols))
-        fa_full.fit(data)
-        eigenvalues, _ = fa_full.get_eigenvalues()
+        if (data.nunique() < 2).any():
+            raise ValueError("因子分析不接受常量列")
+        eigenvalues = np.linalg.eigvalsh(data.corr())[::-1]
 
         # Kaiser criterion: eigenvalues > 1
         n_factors_kaiser = sum(1 for e in eigenvalues if e > 1)
@@ -53,17 +54,17 @@ def run(survey_def, n_factors: int = None, **kwargs) -> dict:
             ],
         })
     except Exception as e:
-        warnings.append(f"特征值计算异常: {e}")
-        n_factors = 3
+        raise ValueError(f"特征值计算异常: {e}") from e
 
-    # ── Factor Analysis with Varimax ──
     try:
-        fa = FactorAnalyzer(rotation="varimax", n_factors=n_factors)
-        fa.fit(data)
+        fa = FactorAnalysis(rotation="varimax", n_components=n_factors, random_state=42)
+        fa.fit(StandardScaler().fit_transform(data))
+        variance = (fa.components_ ** 2).sum(axis=1)
+        fraction = variance / len(likert_cols)
 
         # Factor loadings matrix
         loadings = pd.DataFrame(
-            fa.loadings_,
+            fa.components_.T,
             index=likert_cols,
             columns=[f"因子{i+1}" for i in range(n_factors)],
         )
@@ -90,9 +91,9 @@ def run(survey_def, n_factors: int = None, **kwargs) -> dict:
         for i in range(n_factors):
             var_explained.append({
                 "因子": f"因子{i+1}",
-                "方差解释量": round(fa.get_factor_variance()[0][i], 3),
-                "方差%": f"{round(fa.get_factor_variance()[1][i] * 100, 1)}%",
-                "累计%": f"{round(fa.get_factor_variance()[2][i] * 100, 1)}%",
+                "方差解释量": round(variance[i], 3),
+                "方差%": f"{round(fraction[i] * 100, 1)}%",
+                "累计%": f"{round(fraction.cumsum()[i] * 100, 1)}%",
             })
 
         tables.append({
@@ -101,9 +102,9 @@ def run(survey_def, n_factors: int = None, **kwargs) -> dict:
         })
 
     except Exception as e:
-        warnings.append(f"因子分析异常: {e}")
+        raise ValueError(f"因子分析异常: {e}") from e
 
-    total_var = sum(eigenvalues[:n_factors]) / len(likert_cols) * 100 if 'eigenvalues' in dir() else 0
+    total_var = fraction.sum() * 100
     interpretation = (
         f"提取了 {n_factors} 个因子，累计解释 {total_var:.1f}% 的方差。  \n"
         f"每个题目的归属因子为绝对值载荷最大的因子。  \n"

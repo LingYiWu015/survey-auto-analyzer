@@ -12,12 +12,12 @@ import pandas as pd
 from docx import Document
 from fastapi import FastAPI, HTTPException, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .cluster_bundle import ClusterPlan, compute, package
 from .engine.rule_engine import get_analysis_plan
 from .executor.runner import AnalysisRunner
-from .engine.rules import get_all_methods
+from .tools_catalog import catalog, registry
 from .parser.survey_parser import parse_survey, survey_from_frame
 from .utils.data_utils import get_numeric_columns
 
@@ -50,6 +50,11 @@ def load(key):
     data = json.loads(row["data"])
     df = pd.DataFrame(data["data"], columns=data["columns"])
     return survey_from_frame(df, row["platform"], row["name"], json.loads(row["types"]))
+
+
+@app.get("/api/methods")
+def methods():
+    return catalog()
 
 
 @app.get("/api/projects")
@@ -122,17 +127,21 @@ def edit(key: int, changes: Changes):
 class Plan(BaseModel):
     methods: list[str]
     target: str | None = None
+    fields: dict[str, list[str]] = Field(default_factory=dict)
 
 
 @app.post("/api/projects/{key}/runs")
 def execute(key: int, plan: Plan):
     s = load(key)
-    registry = {m.method_id: f"src.executor.methods.{m.method_id}" for m in get_all_methods().values()}
-    if not plan.methods or not set(plan.methods) <= {m.method_id for m in get_analysis_plan(s)}:
-        raise HTTPException(422, "请选择适用的方法")
-    report = AnalysisRunner(registry).run(s, plan.methods, target=plan.target)
+    available = registry()
+    if not plan.methods or not set(plan.methods) <= available.keys():
+        raise HTTPException(422, "请选择分析方法")
+    report = AnalysisRunner(available).run(s, plan.methods, target=plan.target, fields=plan.fields)
+    titles = {method["id"]: method["name"] for method in catalog()}
+    for item in report.results:
+        item.method_name = titles[item.method_id]
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    data = dict(project=s.filepath, count=s.sample_size, date=stamp, target=plan.target,
+    data = dict(project=s.filepath, count=s.sample_size, date=stamp, target=plan.target, fields=plan.fields,
                 results=[r.to_dict() for r in report.results])
     with database() as db:
         return db.execute("INSERT INTO runs(project,name,data) VALUES(?,?,?)",

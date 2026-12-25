@@ -3,3 +3,7 @@ fastapi>=0.115
 python-multipart>=0.0.20
 uvicorn>=0.30
 python-docx>=1.1
+prince>=0.13
+jieba>=0.42
+snownlp>=0.12
+semopy>=2.3

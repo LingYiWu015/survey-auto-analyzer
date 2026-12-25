@@ -49,10 +49,7 @@ export function ClusterSetup({
           />
         </label>
       </header>
-      <p>
-        按研究问题合并同向量表题。每个维度取题项均分，再标准化。所选题项有缺失的记录不参与本次聚类。
-        {message}
-      </p>
+      {message && <p role="status">{message}</p>}
       <details>
         <summary>选择题项与维度 · 已选 {used.size} 题</summary>
         <header>

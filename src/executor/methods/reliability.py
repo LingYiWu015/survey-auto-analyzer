@@ -71,7 +71,7 @@ def run(survey_def, **kwargs) -> dict:
     try:
         kmo_result = calculate_kmo(data)
         if isinstance(kmo_result, (tuple, list)):
-            kmo_val = float(kmo_result[0])
+            kmo_val = float(kmo_result[1])
         else:
             kmo_val = float(kmo_result)
 

@@ -152,7 +152,7 @@ def classify_column(
 
     # 3. Detect text / open-ended
     avg_len = non_null.astype(str).str.len().mean()
-    if avg_len > 30 or n_unique / max(n_total, 1) > 0.8:
+    if "开放题" in col_name or avg_len > 30 or n_unique / max(n_total, 1) > 0.8:
         return "text"
 
     # 4. Detect categorical (single_choice / multi_choice)
