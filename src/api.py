@@ -6,14 +6,16 @@ import sqlite3
 from contextlib import closing, contextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Annotated
 from tempfile import TemporaryDirectory
 
 import pandas as pd
 from docx import Document
-from fastapi import FastAPI, HTTPException, Response, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
+from .table_style import TableStyle, populate
 from .cluster_bundle import ClusterPlan, compute, package
 from .engine.rule_engine import get_analysis_plan
 from .executor.runner import AnalysisRunner
@@ -178,21 +180,30 @@ def figure(key: int, pos: int):
     return Response(item[0], media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
-def cluster_export(run):
+def table_options(style: str | None = None):
+    if not style:
+        return None
+    try:
+        return TableStyle.model_validate_json(style)
+    except ValidationError as error:
+        raise HTTPException(422, "表格样式参数无效") from error
+
+
+def cluster_export(run, style=None):
     from .cluster_report import build
 
     with database() as db:
         charts = dict(db.execute("SELECT title,png FROM figures WHERE run=? ORDER BY pos", (run["id"],)))
     stats = run["cluster"]
-    return charts, build(stats, charts, run["project"], stats["plan"]["source_note"])
+    return charts, build(stats, charts, run["project"], stats["plan"]["source_note"], style)
 
 
 @app.get("/api/runs/{key}/bundle")
-def bundle(key: int):
+def bundle(key: int, style: Annotated[TableStyle | None, Depends(table_options)] = None):
     run = result(key)
     if "cluster" not in run:
         raise HTTPException(404)
-    return Response(package(run, *cluster_export(run)), media_type="application/zip",
+    return Response(package(run, *cluster_export(run, style)), media_type="application/zip",
                     headers={"Content-Disposition": f"attachment; filename=cluster-{key}.zip"})
 
 
@@ -203,10 +214,10 @@ def result(key: int):
 
 
 @app.get("/api/runs/{key}/word")
-def word(key: int):
+def word(key: int, style: Annotated[TableStyle | None, Depends(table_options)] = None):
     run = result(key)
     if "cluster" in run:
-        return Response(cluster_export(run)[1], media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        return Response(cluster_export(run, style)[1], media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         headers={"Content-Disposition": f"attachment; filename=cluster-{key}.docx"})
     doc = Document()
     doc.add_heading(run["project"], 0)
@@ -221,12 +232,17 @@ def word(key: int):
             rows = [{"指标": k, "值": v} for k, v in raw.items()] if isinstance(raw, dict) else raw
             if not rows:
                 continue
-            df = pd.DataFrame(rows).fillna("")
+            rows = [v if isinstance(v, dict) else {"值": v} for v in rows]
+            df = pd.DataFrame(rows, dtype=object)
+            df = df.where(df.notna(), "")
             for i in range(0, len(df.columns), 6):
                 part = df.iloc[:, i:i+6]
                 if i:
                     part = pd.concat([df.iloc[:, :1], part], axis=1)
                 doc.add_heading(t["title"], 2)
+                if style:
+                    populate(doc.add_table(rows=0, cols=len(part.columns)), part.columns, part.values, style)
+                    continue
                 table = doc.add_table(rows=0, cols=len(part.columns), style="Light Shading Accent 1")
                 for values in [part.columns, *part.values]:
                     for cell, value in zip(table.add_row().cells, values):

@@ -31,6 +31,20 @@ try {
   await p.locator(".params select").nth(1).selectOption({ index: 2 });
   await click("运行分析");
   await p.getByText("统计量", { exact: true }).first().waitFor();
+  const preset=p.getByLabel("表格预设")
+  await preset.selectOption("青绿竞赛")
+  await click("自定义表格")
+  await p.getByLabel("正文字号 (pt)").fill("13")
+  await p.getByLabel("小数位",{exact:true}).selectOption("2")
+  p.once("dialog",d=>d.accept("测试表"))
+  await click("另存预设")
+  await preset.selectOption("精简网格")
+  await preset.selectOption("测试表")
+  assert.equal(await p.locator(".output td").first().evaluate(el=>el.style.fontSize),"13pt")
+  await p.getByLabel("正文字号 (pt)").fill("14")
+  await click("更新预设")
+  p.once("dialog",d=>d.accept("新表"))
+  await click("重命名预设")
   await click("数据概览");
   await p.locator(".bar").first().waitFor();
   await p.reload();
@@ -39,6 +53,8 @@ try {
   await click("保存修改");
   await click("模型分析");
   await click("运行分析");
+  assert.equal(await preset.inputValue(),"新表")
+  assert.equal(await p.locator(".output td").first().evaluate(el=>el.style.fontSize),"14pt")
   const download = p.waitForEvent("download");
   await click("Word");
   assert.equal(await (await download).failure(), null);
@@ -54,9 +70,13 @@ try {
       return img.naturalWidth > 500;
     }),
   );
+  assert.equal(await preset.inputValue(),"新表")
   const zip = p.waitForEvent("download", { timeout: 30000 });
   await click("下载完整资料包");
   assert.equal(await (await zip).failure(), null);
+  p.once("dialog",d=>d.accept())
+  await click("删除预设")
+  assert.equal(await preset.inputValue(),"学术三线")
   await p.setViewportSize({ width: 390, height: 844 });
   await click("数据概览");
   await p.locator(".bar").first().waitFor();

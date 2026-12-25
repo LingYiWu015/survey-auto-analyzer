@@ -613,3 +613,39 @@ h3 {
     max-width: 170px;
   }
 }
+.editor header {
+  flex-wrap: wrap;
+  margin: 0;
+  justify-content: flex-start;
+}
+.editor details {
+  margin: 12px 0 0;
+}
+.tableOptions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(232px, 100%), 1fr));
+  gap: 12px 24px;
+  margin-top: 16px;
+}
+.tableOptions label {
+  justify-content: space-between;
+  font-weight: 400;
+}
+.tableOptions input,
+.tableOptions select {
+  width: 110px;
+  padding: 5px;
+  min-width: 0;
+}
+.tableOptions input[type="color"] {
+  height: 34px;
+}
+.tableOptions input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+}
+.output td,
+.output th {
+  overflow-wrap: anywhere;
+  position: static;
+}

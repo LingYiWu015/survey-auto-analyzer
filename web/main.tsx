@@ -1,3 +1,4 @@
+import { useTables, TableEditor, OutputTable } from "./TableEditor";
 import {
   Appearance,
   Directory,
@@ -77,7 +78,7 @@ function csv(rows: Cell[][], name: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-function Results({ run }) {
+function Results({ run, style }) {
   return (
     <>
       {run.results.map((r) => (
@@ -98,39 +99,22 @@ function Results({ run }) {
           ))}
           {r.tables.map((t, i) => {
             const rows = Array.isArray(t.data)
-              ? t.data.map((v) => (typeof v === "object" ? v : { 值: v }))
+              ? t.data.map((v) => (v && typeof v === "object" ? v : { 值: v }))
               : Object.entries(t.data).map(([指标, 值]) => ({ 指标, 值 }));
             const cols = Array.from(
               new Set<string>(rows.flatMap((v) => Object.keys(v))),
             );
             const data = rows.map((v) =>
               cols.map((c) =>
-                typeof v[c] === "object" ? JSON.stringify(v[c]) : v[c],
+                v[c] != null && typeof v[c] === "object"
+                  ? JSON.stringify(v[c])
+                  : v[c],
               ),
             );
             return (
               <details key={i} open={i === 0}>
                 <summary>{t.title}</summary>
-                <div className="scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        {cols.map((c) => (
-                          <th key={c}>{c}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.map((row, j) => (
-                        <tr key={j}>
-                          {row.map((v, k) => (
-                            <td key={k}>{v}</td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <OutputTable s={style} cols={cols} data={data} />
                 <button onClick={() => csv([cols, ...data], t.title)}>
                   导出 CSV
                 </button>
@@ -143,6 +127,7 @@ function Results({ run }) {
   );
 }
 function App() {
+  const tables = useTables();
   const [all, A] = useState<Method[]>([]),
     [home, H] = useState(true),
     [fields, U] = useState<Fields>({}),
@@ -740,7 +725,7 @@ function App() {
                     {actions(run, true)}
                     <a
                       className="primary"
-                      href={"/api/runs/" + run.id + "/word"}
+                      href={"/api/runs/" + run.id + "/word" + tables.query}
                     >
                       <Download />
                       Word
@@ -749,10 +734,11 @@ function App() {
                   <p>
                     {run.date} · {run.count} 份答卷
                   </p>
+                  <TableEditor tables={tables} />
                   {run.cluster ? (
-                    <ClusterView key={run.id} run={run} />
+                    <ClusterView key={run.id} run={run} tables={tables} />
                   ) : (
-                    <Results run={run} />
+                    <Results run={run} style={tables.lib.style} />
                   )}
                 </>
               ) : (

@@ -1,3 +1,4 @@
+import { OutputTable } from "./TableEditor";
 import React, { useState } from "react";
 import { Download, Plus, Trash2 } from "lucide-react";
 
@@ -164,8 +165,14 @@ export function ClusterSetup({
   );
 }
 
-export function ClusterView({ run }) {
+export function ClusterView({ run, tables }) {
   const c = run.cluster;
+  const digits = tables.lib.style.digits < 0 ? 2 : tables.lib.style.digits;
+  const meanFormat = new Intl.NumberFormat("en-US", {
+    useGrouping: tables.lib.style.grouping,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
   const base = "/api/runs/" + run.id;
   const [i, set] = useState(0);
   return (
@@ -174,7 +181,7 @@ export function ClusterView({ run }) {
         <h3>
           {c.k} 类 · 纳入 {c.n} 条 · 排除 {c.excluded} 条
         </h3>
-        <a className="primary" href={base + "/bundle"}>
+        <a className="primary" href={base + "/bundle" + tables.query}>
           <Download />
           下载完整资料包
         </a>
@@ -182,6 +189,17 @@ export function ClusterView({ run }) {
       <p>
         {c.plan.source_note}　平均轮廓系数 {c.silhouette.toFixed(3)}
       </p>
+      <details open>
+        <summary>各组的指标均值</summary>
+        <OutputTable
+          s={tables.lib.style}
+          cols={["维度", ...c.centers.map((_, i) => "第" + (i + 1) + "类")]}
+          data={c.columns.map((name, j) => [
+            name,
+            ...c.centers.map((row) => meanFormat.format(row[j])),
+          ])}
+        />
+      </details>
       <div className="plotmenu">
         {run.figures.map((title, j) => (
           <button key={j} aria-pressed={i === j} onClick={() => set(j)}>

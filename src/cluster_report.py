@@ -51,7 +51,7 @@ def _layout(doc):
     footer._p.append(field)
 
 
-def build(result, charts, title, source_note):
+def build(result, charts, title, source_note, style=None):
     """Return an editable DOCX, keeping chart numbers aligned with the ZIP."""
     doc = Document()
     _layout(doc)
@@ -99,6 +99,16 @@ def build(result, charts, title, source_note):
                 image.height = Cm(height)
             caption(f"图 {i}　{name}", False)
 
+    def number(value, digits=3):
+        if style and value is not None and isfinite(value):
+            return style.number(value, digits if style.digits < 0 else style.digits)
+        return _fmt(value, digits)
+
+    def percent(value, digits=1):
+        if style and style.percent >= 0:
+            return style.number(value, style.percent) + "%"
+        return f"{value:.{digits}f}%"
+
     def table(name, headers, rows, first=4.0):
         nonlocal table_number
         table_number += 1
@@ -107,6 +117,10 @@ def build(result, charts, title, source_note):
         t.autofit = False
         for i, column in enumerate(t.columns):
             column.width = Cm(first if i == 0 else (16.2-first)/(len(headers)-1))
+        if style:
+            from .table_style import populate
+            populate(t, headers, rows, style)
+            return
         for i, values in enumerate([headers, *rows]):
             row = t.add_row()
             props = row._tr.get_or_add_trPr()
@@ -143,7 +157,7 @@ def build(result, charts, title, source_note):
     else:
         body("输入指标包括" + "、".join(cols) + "。")
     table("模型概要", ["算法", "输入维度", "类别数", "平均轮廓系数"],
-          [("K-means", len(cols), k, _fmt(result["silhouette"], 4))])
+          [("K-means", len(cols), k, number(result["silhouette"], 4))])
 
     heading("二、类别数的选择")
     candidates = result["candidates"]
@@ -155,7 +169,7 @@ def build(result, charts, title, source_note):
             f"据此采用{k}类方案。"))
     figure("类别数", 5.5)
     table("各方案的拟合与分离程度", ["类别数", "组内平方和", "平均轮廓系数", "混合模型 BIC"],
-          [(c["k"], _fmt(c["sse"], 2), _fmt(c["silhouette"], 4), _fmt(c.get("bic"), 2))
+          [(c["k"], number(c["sse"], 2), number(c["silhouette"], 4), number(c.get("bic"), 2))
            for c in candidates], 2.4)
     body("增加类别通常会降低组内平方和。轮廓系数同时考虑同组记录的接近程度及与其他组的距离。单一类别没有组间距离，故不计算轮廓系数。", True)
     bic = [x for x in candidates if x.get("bic") is not None]
@@ -176,8 +190,8 @@ def build(result, charts, title, source_note):
     figure("个体轮廓", 6.6)
     figure("占比", 5.9)
     table("组内轮廓系数与负值记录", ["组别", "记录数", "占比", "平均值", "负值数", "负值率"],
-          [(f"第{i+1}类", size, f"{size/n:.1%}", _fmt(mean(groups[i])),
-            negative[i], f"{negative[i]/size:.1%}") for i, size in enumerate(sizes)], 2.5)
+          [(f"第{i+1}类", size, percent(size*100/n), number(mean(groups[i])),
+            negative[i], percent(negative[i]*100/size)) for i, size in enumerate(sizes)], 2.5)
 
     heading("四、聚类中心与各组特征")
     body("为保留原量表的含义，下表列出各组的原始均值。各组特征则根据标准化后偏离全体均值最多的维度描述，避免不同计分范围影响比较。")
@@ -185,7 +199,7 @@ def build(result, charts, title, source_note):
     for start in range(0, k, 5):
         ids = range(start, min(start+5, k))
         table("各组的指标均值", ["维度", *[f"第{i+1}类" for i in ids]],
-              [(name, *[_fmt(centers[i][j], 2) for i in ids]) for j, name in enumerate(cols)])
+              [(name, *[number(centers[i][j], 2) for i in ids]) for j, name in enumerate(cols)])
     overall = [sum(size*x for size, x in zip(sizes, values))/n for values in zip(*centers)]
     errors = {a["variable"]: a for a in result["anova"]}
     def spread(j):
@@ -201,7 +215,7 @@ def build(result, charts, title, source_note):
     body("组间均方衡量各组中心的差异，组内均方衡量同组记录的波动。两者之比为 F 值，数值越大，表示该维度上各组均值的差距相对于组内波动越大。")
     figure("F值", 8)
     table("聚类变量方差分解", ["维度", "组间均方", "组内均方", "F 值"],
-          [(a["variable"], _fmt(a["between_ms"]), _fmt(a["within_ms"]), _fmt(a["F"], 2))
+          [(a["variable"], number(a["between_ms"]), number(a["within_ms"]), number(a["F"], 2))
            for a in result["anova"]])
     body(f"组间、组内自由度分别为{k-1}和{n-k}。这些维度已用于分组，F 值仅用于描述组间差异，不作为独立显著性检验。", True)
 
@@ -211,11 +225,11 @@ def build(result, charts, title, source_note):
          "投影保留了原聚类的类别标签，图中的点位距离仅反映这两个方向上的差异。")
     figure("碎石", 5.1)
     table("主成分解释的变异", ["主成分", "特征值", "贡献率", "累计贡献率"],
-          [(x["component"], _fmt(x["eigenvalue"]), f"{x['variance']:.2f}%",
-            f"{x['cumulative']:.2f}%") for x in pca])
+          [(x["component"], number(x["eigenvalue"]), percent(x["variance"], 2),
+            percent(x["cumulative"], 2)) for x in pca])
     figure("投影", 6.1)
     table("二维投影的主成分载荷", ["维度", "第一主成分", "第二主成分"],
-          [(name, _fmt(row[0]), _fmt(row[1])) for name, row in zip(cols, result["loadings"])])
+          [(name, number(row[0]), number(row[1])) for name, row in zip(cols, result["loadings"])])
     figure("")
     stream = BytesIO()
     doc.save(stream)
